@@ -19,18 +19,35 @@ function readUserId(id: string | string[] | undefined): string | null {
 }
 
 export const getAdminStats: RequestHandler = async (_req, res) => {
-  const [totalUsers, totalDonors, totalRequests, fundingTotals] = await Promise.all([
+  const [totalUsers, totalDonors, totalRequests, pendingRequests, completedDonations, fundingTotals, recentRequests] = await Promise.all([
     User.countDocuments(),
-    User.countDocuments({ role: "donor", status: "active" }),
+    User.countDocuments({ role: "donor" }),
     DonationRequest.countDocuments(),
+    DonationRequest.countDocuments({ status: "pending" }),
+    DonationRequest.countDocuments({ status: "done" }),
     Funding.aggregate<{ total: number }>([{ $group: { _id: null, total: { $sum: "$amount" } } }]),
+    DonationRequest.find()
+      .sort({ updatedAt: -1 })
+      .limit(5)
+      .select("recipientName status updatedAt requester")
+      .populate<{ requester: { name: string } | null }>("requester", "name")
+      .lean(),
   ]);
   res.json({
     stats: {
       totalUsers,
       totalDonors,
       totalRequests,
+      pendingRequests,
+      completedDonations,
       totalFunding: fundingTotals[0]?.total ?? 0,
+      recentRequests: recentRequests.map((request) => ({
+        id: request._id.toString(),
+        recipientName: request.recipientName,
+        requesterName: request.requester?.name ?? "Former user",
+        status: request.status,
+        updatedAt: request.updatedAt.toISOString(),
+      })),
     },
   });
 };
@@ -38,8 +55,7 @@ export const getAdminStats: RequestHandler = async (_req, res) => {
 export const getUsers: RequestHandler = async (req, res) => {
   const status = typeof req.query.status === "string" ? z.enum(userStatuses).parse(req.query.status) : undefined;
   const users = await User.find(status ? { status } : {})
-    .sort({ createdAt: -1 })
-    .limit(500);
+    .sort({ createdAt: -1 });
   res.json({ users: users.map(publicUser) });
 };
 

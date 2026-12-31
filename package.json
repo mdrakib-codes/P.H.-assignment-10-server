@@ -8,6 +8,7 @@
     "build": "tsc -p tsconfig.json",
     "start": "node dist/server.js",
     "lint": "tsc --noEmit -p tsconfig.json",
+    "test": "npm run build && node --test tests/auth.test.mjs tests/requestPolicy.test.mjs",
     "admin:promote": "tsx src/scripts/promoteAdmin.ts"
   },
   "dependencies": {

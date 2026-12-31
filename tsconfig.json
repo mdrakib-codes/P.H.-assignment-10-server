@@ -11,5 +11,6 @@
     "forceConsistentCasingInFileNames": true,
     "noUncheckedIndexedAccess": true
   },
+  "files": ["src/types/express.d.ts"],
   "include": ["src/**/*.ts"]
 }

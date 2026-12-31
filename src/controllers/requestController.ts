@@ -3,6 +3,7 @@ import { Types } from "mongoose";
 import { z } from "zod";
 import { DonationRequest, requestStatuses, type DonationRequestDocument, type RequestStatus } from "../models/DonationRequest.js";
 import { bloodGroups, type UserDocument } from "../models/User.js";
+import { canActorChangeRequestStatus, canViewRequesterEmail, isAllowedStatusTransition } from "../services/requestPolicy.js";
 
 type RequesterSummary = Pick<UserDocument, "name" | "email"> & { _id: Types.ObjectId };
 type DonorSummary = Pick<UserDocument, "name"> & { _id: Types.ObjectId };
@@ -117,10 +118,13 @@ export const listRequests: RequestHandler = async (req, res) => {
 
   const documents = await DonationRequest.find(filter)
     .sort({ donationDate: 1, createdAt: -1 })
-    .limit(100)
     .populate<{ requester: RequesterSummary; donor: DonorSummary | null }>("requester", "name email")
     .populate<{ requester: RequesterSummary; donor: DonorSummary | null }>("donor", "name");
-  const requests = documents.map((request) => serializeRequest(request, Boolean(req.user)));
+  const actor = req.user && req.userId ? { id: req.userId.toString(), role: req.user.role } : null;
+  const requests = documents.map((request) => serializeRequest(request, canViewRequesterEmail(actor, {
+    requesterId: request.requester._id.toString(),
+    donorId: request.donor?._id.toString() ?? null,
+  })));
   res.json({ requests });
 };
 
@@ -144,15 +148,20 @@ export const getRequest: RequestHandler = async (req, res) => {
   }
 
   const userId = req.userId?.toString();
-  const isOwner = request.requester._id.toString() === userId;
-  const isAssignedDonor = request.donor?._id.toString() === userId;
+  const ownership = {
+    requesterId: request.requester._id.toString(),
+    donorId: request.donor?._id.toString() ?? null,
+  };
+  const actor = req.user && userId ? { id: userId, role: req.user.role } : null;
+  const isOwner = ownership.requesterId === userId;
+  const isAssignedDonor = ownership.donorId === userId;
   const canView = req.user?.role === "admin" || req.user?.role === "volunteer" || isOwner || isAssignedDonor ||
     (req.user?.role === "donor" && request.status === "pending");
   if (!canView) {
     res.status(403).json({ error: "You do not have permission to view this request." });
     return;
   }
-  res.json({ request: serializeRequest(request, true) });
+  res.json({ request: serializeRequest(request, canViewRequesterEmail(actor, ownership)) });
 };
 
 export const createRequest: RequestHandler = async (req, res) => {
@@ -169,18 +178,21 @@ export const updateRequest: RequestHandler = async (req, res) => {
   const id = requestId(req, res);
   if (!id) return;
   const input = updateRequestSchema.parse(req.body);
-  const request = await DonationRequest.findById(id);
+  const isAdmin = req.user?.role === "admin";
+  const request = await DonationRequest.findOneAndUpdate(
+    isAdmin ? { _id: id } : { _id: id, requester: req.userId, status: "pending" },
+    { $set: input },
+    { new: true, runValidators: true },
+  );
   if (!request) {
+    const exists = await DonationRequest.exists({ _id: id });
+    if (exists) {
+      res.status(403).json({ error: "Only the requester can edit a pending request." });
+      return;
+    }
     res.status(404).json({ error: "Donation request not found." });
     return;
   }
-  const isOwner = request.requester.toString() === req.userId?.toString();
-  if (req.user?.role !== "admin" && (!isOwner || request.status !== "pending")) {
-    res.status(403).json({ error: "Only the requester can edit a pending request." });
-    return;
-  }
-  Object.assign(request, input);
-  await request.save();
   const populated = await DonationRequest.findById(request._id)
     .populate<{ requester: RequesterSummary; donor: DonorSummary | null }>("requester", "name email")
     .populate<{ requester: RequesterSummary; donor: DonorSummary | null }>("donor", "name");
@@ -191,25 +203,19 @@ export const updateRequest: RequestHandler = async (req, res) => {
 export const deleteRequest: RequestHandler = async (req, res) => {
   const id = requestId(req, res);
   if (!id) return;
-  const request = await DonationRequest.findById(id);
+  const request = await DonationRequest.findOneAndDelete(
+    req.user?.role === "admin" ? { _id: id } : { _id: id, requester: req.userId, status: "pending" },
+  );
   if (!request) {
+    const exists = await DonationRequest.exists({ _id: id });
+    if (exists) {
+      res.status(403).json({ error: "Only the requester can delete a pending request." });
+      return;
+    }
     res.status(404).json({ error: "Donation request not found." });
     return;
   }
-  const isOwner = request.requester.toString() === req.userId?.toString();
-  if (req.user?.role !== "admin" && (!isOwner || request.status !== "pending")) {
-    res.status(403).json({ error: "Only the requester can delete a pending request." });
-    return;
-  }
-  await request.deleteOne();
   res.status(204).end();
-};
-
-const allowedTransitions: Record<RequestStatus, RequestStatus[]> = {
-  pending: ["inprogress"],
-  inprogress: ["done", "canceled"],
-  done: [],
-  canceled: [],
 };
 
 export const updateRequestStatus: RequestHandler = async (req, res) => {
@@ -221,30 +227,44 @@ export const updateRequestStatus: RequestHandler = async (req, res) => {
     res.status(404).json({ error: "Donation request not found." });
     return;
   }
-  if (!allowedTransitions[request.status].includes(status)) {
+  if (!isAllowedStatusTransition(request.status, status)) {
     res.status(409).json({ error: `A request cannot transition from ${request.status} to ${status}.` });
     return;
   }
 
-  if (req.user?.role === "donor") {
-    const isRequester = request.requester.toString() === req.userId?.toString();
-    const isAssignedDonor = request.donor?.toString() === req.userId?.toString();
-    if (request.status === "pending" && (status !== "inprogress" || isRequester)) {
-      res.status(403).json({ error: "Only another active donor can accept a pending request." });
-      return;
-    }
-    if (request.status === "inprogress" && !isAssignedDonor) {
-      res.status(403).json({ error: "Only the assigned donor can finish or cancel this request." });
-      return;
-    }
-    if (request.status === "pending") request.donor = req.userId ?? null;
-  } else if (request.status === "pending") {
-    request.donor = null;
+  const actorId = req.userId?.toString() ?? "";
+  const ownership = {
+    requesterId: request.requester.toString(),
+    donorId: request.donor?.toString() ?? null,
+  };
+  const actor = { id: actorId, role: req.user!.role };
+  if (!canActorChangeRequestStatus(actor, ownership, request.status, status)) {
+    res.status(403).json({
+      error: request.status === "pending"
+        ? "Only another active donor can accept a pending request."
+        : "Only the requester or assigned donor can finish or cancel this request.",
+    });
+    return;
   }
 
-  request.status = status;
-  await request.save();
-  const populated = await DonationRequest.findById(request._id)
+  const filter: Record<string, unknown> = { _id: request._id, status: request.status };
+  const update: { status: RequestStatus; donor?: Types.ObjectId | null } = { status };
+  if (request.status === "pending") {
+    update.donor = req.user?.role === "donor" ? req.userId ?? null : null;
+  }
+  if (req.user?.role === "donor" && request.status === "pending") {
+    filter.requester = { $ne: req.userId };
+    filter.donor = null;
+  } else if (req.user?.role === "donor" && request.status === "inprogress") {
+    filter.$or = [{ requester: req.userId }, { donor: req.userId }];
+  }
+
+  const updated = await DonationRequest.findOneAndUpdate(filter, { $set: update }, { new: true, runValidators: true });
+  if (!updated) {
+    res.status(409).json({ error: "The request changed before this update completed. Reload and try again." });
+    return;
+  }
+  const populated = await DonationRequest.findById(updated._id)
     .populate<{ requester: RequesterSummary; donor: DonorSummary | null }>("requester", "name email")
     .populate<{ requester: RequesterSummary; donor: DonorSummary | null }>("donor", "name");
   if (!populated) throw new Error("Updated request could not be loaded.");

@@ -1,6 +1,7 @@
 import type { RequestHandler } from "express";
 import { z } from "zod";
 import { User, bloodGroups } from "../models/User.js";
+import { isSafeAvatarUrl } from "../services/avatarUrl.js";
 
 const searchSchema = z.object({
   bloodGroup: z.enum(bloodGroups),
@@ -19,7 +20,6 @@ export const searchDonors: RequestHandler = async (req, res) => {
   })
     .select("name bloodGroup district upazila avatarUrl")
     .sort({ name: 1 })
-    .limit(100)
     .lean();
 
   res.json({
@@ -29,7 +29,7 @@ export const searchDonors: RequestHandler = async (req, res) => {
       bloodGroup: donor.bloodGroup,
       district: donor.district,
       upazila: donor.upazila,
-      ...(donor.avatarUrl ? { avatarUrl: donor.avatarUrl } : {}),
+      ...(isSafeAvatarUrl(donor.avatarUrl) ? { avatarUrl: donor.avatarUrl } : {}),
     })),
   });
 };

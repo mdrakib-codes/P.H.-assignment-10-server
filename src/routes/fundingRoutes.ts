@@ -5,5 +5,5 @@ import { requireDatabase } from "../middleware/requireDatabase.js";
 
 export const fundingRoutes = Router();
 fundingRoutes.use(requireDatabase);
-fundingRoutes.get("/", listFunding);
+fundingRoutes.get("/", authenticate, listFunding);
 fundingRoutes.post("/checkout", authenticate, createCheckoutSession);

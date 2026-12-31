@@ -1,5 +1,5 @@
 import { Router } from "express";
-import rateLimit from "express-rate-limit";
+import { rateLimit } from "express-rate-limit";
 import { replyToMessage } from "../controllers/chatbotController.js";
 
 const chatbotLimiter = rateLimit({

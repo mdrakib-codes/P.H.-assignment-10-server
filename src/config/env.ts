@@ -21,15 +21,26 @@ const environmentSchema = z
     JWT_SECRET: z.string().min(32).default(randomBytes(32).toString("hex")),
     BETTER_AUTH_SECRET: z.string().min(32).default(randomBytes(32).toString("hex")),
     BETTER_AUTH_URL: z.string().url().default("http://localhost:4000/api/better-auth"),
+    GOOGLE_CLIENT_ID: optionalValue,
+    GOOGLE_CLIENT_SECRET: optionalValue,
     STRIPE_SECRET_KEY: optionalValue,
     STRIPE_WEBHOOK_SECRET: optionalValue,
-    STRIPE_CURRENCY: z.string().length(3).default("usd"),
+    STRIPE_CURRENCY: z.string().length(3)
+      .refine((currency) => currency.toLowerCase() === "usd", "Only USD funding is supported by the client.")
+      .default("usd"),
     IMGBB_API_KEY: optionalValue,
     AI_API_KEY: optionalValue,
     AI_API_URL: z.string().url().default("https://api.openai.com/v1/chat/completions"),
     AI_MODEL: z.string().trim().min(1).default("gpt-4o-mini"),
   })
   .superRefine((values, context) => {
+    if (Boolean(values.GOOGLE_CLIENT_ID) !== Boolean(values.GOOGLE_CLIENT_SECRET)) {
+      context.addIssue({
+        code: "custom",
+        path: ["GOOGLE_CLIENT_SECRET"],
+        message: "Set both GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET to enable Google sign-in.",
+      });
+    }
     if (values.NODE_ENV === "production") {
       if (!process.env.JWT_SECRET) {
         context.addIssue({ code: "custom", path: ["JWT_SECRET"], message: "JWT_SECRET is required in production." });
@@ -39,6 +50,30 @@ const environmentSchema = z
           code: "custom",
           path: ["BETTER_AUTH_SECRET"],
           message: "BETTER_AUTH_SECRET is required in production.",
+        });
+      }
+      if (!process.env.MONGODB_URI?.trim()) {
+        context.addIssue({ code: "custom", path: ["MONGODB_URI"], message: "MONGODB_URI is required in production." });
+      }
+      if (!process.env.CLIENT_URL?.trim()) {
+        context.addIssue({ code: "custom", path: ["CLIENT_URL"], message: "CLIENT_URL is required in production." });
+      } else if (new URL(values.CLIENT_URL).protocol !== "https:") {
+        context.addIssue({ code: "custom", path: ["CLIENT_URL"], message: "CLIENT_URL must use HTTPS in production." });
+      }
+      if (!process.env.BETTER_AUTH_URL?.trim()) {
+        context.addIssue({ code: "custom", path: ["BETTER_AUTH_URL"], message: "BETTER_AUTH_URL is required in production." });
+      } else if (new URL(values.BETTER_AUTH_URL).protocol !== "https:") {
+        context.addIssue({
+          code: "custom",
+          path: ["BETTER_AUTH_URL"],
+          message: "BETTER_AUTH_URL must use HTTPS in production.",
+        });
+      }
+      if (values.CLIENT_ORIGINS.some((origin) => new URL(origin).protocol !== "https:")) {
+        context.addIssue({
+          code: "custom",
+          path: ["CLIENT_ORIGINS"],
+          message: "CLIENT_ORIGINS must use HTTPS in production.",
         });
       }
     }

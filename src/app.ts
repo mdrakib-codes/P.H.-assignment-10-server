@@ -1,6 +1,8 @@
 import cors from "cors";
 import express, { type RequestHandler } from "express";
 import helmet from "helmet";
+import { toNodeHandler } from "better-auth/node";
+import { auth } from "./config/betterAuth.js";
 import { clientOrigins } from "./config/env.js";
 import { errorHandler } from "./middleware/errorHandler.js";
 import { requireDatabase } from "./middleware/requireDatabase.js";
@@ -37,6 +39,7 @@ app.use("/api", csrfGuard);
 
 app.get("/api/health", (_req, res) => res.json({ status: "ok" }));
 app.post("/api/funding/webhook", requireDatabase, express.raw({ type: "application/json" }), handleStripeWebhook);
+app.all("/api/better-auth/*splat", requireDatabase, toNodeHandler(auth));
 app.use(express.json({ limit: "1mb" }));
 app.use("/api/auth", authRoutes);
 app.use("/api/requests", requestRoutes);

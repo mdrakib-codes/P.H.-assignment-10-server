@@ -1,8 +1,13 @@
 import { Router } from "express";
+import { rateLimit } from "express-rate-limit";
 import multer from "multer";
 import { uploadAvatar } from "../controllers/uploadController.js";
-import { authenticate } from "../middleware/authenticate.js";
-import { requireDatabase } from "../middleware/requireDatabase.js";
+
+const avatarUploadLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 10,
+  message: { error: "Too many avatar uploads. Please try again later." },
+});
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -17,4 +22,4 @@ const upload = multer({
 });
 
 export const uploadRoutes = Router();
-uploadRoutes.post("/avatar", requireDatabase, authenticate, upload.single("file"), uploadAvatar);
+uploadRoutes.post("/avatar", avatarUploadLimiter, upload.single("file"), uploadAvatar);

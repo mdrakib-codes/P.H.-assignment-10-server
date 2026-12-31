@@ -1,4 +1,5 @@
 import type { RequestHandler } from "express";
+import type {} from "../types/express.js";
 import type { UserRole } from "../models/User.js";
 
 export function requireRole(...roles: UserRole[]): RequestHandler {

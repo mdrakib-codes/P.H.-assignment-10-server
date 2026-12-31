@@ -18,14 +18,31 @@ export const auth = betterAuth({
       verify: ({ hash, password }) => verifyPassword(password, hash),
     },
   },
+  socialProviders: env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET
+    ? {
+        google: {
+          clientId: env.GOOGLE_CLIENT_ID,
+          clientSecret: env.GOOGLE_CLIENT_SECRET,
+        },
+      }
+    : {},
   user: {
     additionalFields: {
       role: { type: "string", defaultValue: "donor", input: false },
       status: { type: "string", defaultValue: "active", input: false },
-      bloodGroup: { type: "string", required: true, input: true },
-      district: { type: "string", required: true, input: true },
-      upazila: { type: "string", required: true, input: true },
+      bloodGroup: { type: "string", required: false, input: true },
+      district: { type: "string", required: false, input: true },
+      upazila: { type: "string", required: false, input: true },
       avatarUrl: { type: "string", required: false, input: true },
+    },
+  },
+  advanced: {
+    useSecureCookies: env.NODE_ENV === "production",
+    defaultCookieAttributes: {
+      httpOnly: true,
+      secure: env.NODE_ENV === "production",
+      sameSite: env.NODE_ENV === "production" ? "none" : "lax",
+      path: "/",
     },
   },
   trustedOrigins: clientOrigins,

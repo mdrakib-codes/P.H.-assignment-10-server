@@ -17,7 +17,6 @@ function isDuplicateKeyError(error: unknown): boolean {
 export const listFunding: RequestHandler = async (_req, res) => {
   const funds = await Funding.find()
     .sort({ createdAt: -1 })
-    .limit(100)
     .select("funderName amount createdAt")
     .lean();
   res.json({
